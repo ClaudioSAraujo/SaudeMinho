@@ -1,0 +1,556 @@
+﻿@page "/"
+@implements IDisposable
+@rendermode InteractiveServer
+@inject IJSRuntime JS
+@inject GeoService GeoSvc
+@using SaudeMinho.Services
+@using SaudeMinho.Data.Models
+
+<PageTitle>SaúdeMinho</PageTitle>
+
+<div class="app-container">
+    <div class="sidebar">
+        <h3>🗺️ SaúdeMinho</h3>
+        <p>Acessibilidade a Cuidados de Saúde no Minho</p>
+
+        <hr />
+
+        <h5>Camadas</h5>
+
+        <div class="camada-grupo">
+            <span class="camada-grupo-label">📍 Limites Administrativos</span>
+            <div class="layer-item">
+                <input type="checkbox" @onchange="ToggleFreguesias" />
+                <span>Freguesias</span>
+            </div>
+            <div class="layer-item">
+                <input type="checkbox" checked="checked" @onchange="ToggleMunicipios" />
+                <span>Municípios</span>
+            </div>
+        </div>
+
+        <div class="camada-grupo">
+            <span class="camada-grupo-label">🏥 Serviços de Saúde</span>
+            <div class="layer-item">
+                <input type="checkbox" checked="checked" @onchange="@(e => ToggleServico(e, "hospital"))" />
+                <span>🏥 Hospitais</span>
+            </div>
+            <div class="layer-item">
+                <input type="checkbox" @onchange="@(e => ToggleServico(e, "urgencias"))" />
+                <span>🚨 Urgências</span>
+            </div>
+            <div class="layer-item">
+                <input type="checkbox" @onchange="@(e => ToggleServico(e, "centros_saude"))" />
+                <span>🏪 Centros de Saúde</span>
+            </div>
+            <div class="layer-item">
+                <input type="checkbox" @onchange="@(e => ToggleServico(e, "farmacias"))" />
+                <span>💊 Farmácias</span>
+            </div>
+        </div>
+
+        <div class="camada-grupo">
+            <span class="camada-grupo-label">🚍 Transportes</span>
+            <div class="layer-item">
+                <input type="checkbox" @onchange="@(e => ToggleTransporte(e, "paragens_autocarro"))" />
+                <span>🚌 Paragens</span>
+            </div>
+            <div class="layer-item">
+                <input type="checkbox" @onchange="@(e => ToggleTransporte(e, "estacoes_comboio"))" />
+                <span>🚆 Estações Comboio</span>
+            </div>
+        </div>
+
+        <hr />
+
+        <h5>🔍 Análise de Acessibilidade</h5>
+        <div class="layer-item" style="margin-top:10px;">
+            <input type="checkbox" @bind="MostrarCobertura" @bind:after="OnToggleCobertura" />
+            <span>🔍 Mostrar cobertura</span>
+        </div>
+
+        <div class="analysis-section">
+            <label>Distância a pé: <span class="raio-value">@RaioAnalise m</span></label>
+            <input type="range" min="100" max="1500" step="100"
+                   @bind="RaioAnalise" @bind:event="oninput" @bind:after="OnRaioChanged" />
+            <div class="raio-labels">
+                <span>100m</span>
+                <span>750m</span>
+                <span>1500m</span>
+            </div>
+        </div>
+
+
+
+        @if (ResultadoAnalise != null)
+        {
+            <div class="analysis-result">
+                <div class="result-stat green">
+                    <span class="result-num">@ResultadoAnalise.Count(r => r.TemTransporte)</span>
+                    <span class="result-label">✅ Com transporte</span>
+                </div>
+                <div class="result-stat red">
+                    <span class="result-num">@ResultadoAnalise.Count(r => !r.TemTransporte)</span>
+                    <span class="result-label">❌ Sem transporte</span>
+                </div>
+                <div class="result-stat blue">
+                    <span class="result-num">@((ResultadoAnalise.Count(r => r.TemTransporte) * 100 / ResultadoAnalise.Count).ToString("0"))%</span>
+                    <span class="result-label">📊 Cobertos</span>
+                </div>
+            </div>
+        }
+
+        <button class="btn-cobertura-municipio" @onclick="RunCoberturaMunicipios">
+            🏛️ Cobertura por Município
+        </button>
+    </div>
+
+    <div id="map"></div>
+
+    @if (ParagensProximas != null)
+    {
+        <div class="paragens-panel">
+            <div class="paragens-header">
+                <span>🚌 Paragens próximas</span>
+                <button class="btn-fechar" @onclick="FecharParagensPanel">✕</button>
+            </div>
+            <div class="paragens-servico-nome">📍 @ServicoSaudeNome</div>
+            @if (ParagensProximas.Count == 0)
+            {
+                <div class="paragens-vazio">Nenhuma paragem num raio de @RaioAnalise m.</div>
+            }
+            else
+            {
+                <div class="paragens-info">@ParagensProximas.Count paragem(ns) encontrada(s)</div>
+                <ul class="paragens-lista">
+                    @foreach (var p in ParagensProximas)
+                    {
+                        <li class="paragem-item" @onclick="() => HighlightParagem(p)">
+                            <span class="paragem-nome">@(string.IsNullOrEmpty(p.Name) ? "Paragem s/nome" : p.Name)</span>
+                            <span class="paragem-dist @(p.DistanciaMetros <= 300 ? "dist-verde" : p.DistanciaMetros <= 700 ? "dist-amarelo" : "dist-vermelho")">
+                                @p.DistanciaMetros m
+                            </span>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+
+    @if (CoberturaMunicipios != null)
+    {
+        <div class="municipios-result">
+            <div class="municipios-header">
+                <span>🏛️ Cobertura por Município</span>
+                <button class="btn-fechar" @onclick="() => CoberturaMunicipios = null">✕</button>
+            </div>
+            <div style="overflow-y:auto; flex:1;">
+                @foreach (var m in CoberturaMunicipios)
+                {
+                    var cor = m.PercentCobertura >= 80 ? "#2ecc71"
+                            : m.PercentCobertura >= 60 ? "#82e0aa"
+                            : m.PercentCobertura >= 40 ? "#f1c40f"
+                            : m.PercentCobertura >= 20 ? "#e67e22"
+                            : "#e74c3c";
+                    <div style="padding:10px 16px; border-bottom:1px solid rgba(255,255,255,0.06); display:flex; align-items:center; gap:10px;">
+                        <div style="flex:1; min-width:0;">
+                            <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:5px;">
+                                <span style="font-size:0.82rem; font-weight:600; color:#ecf0f1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@m.Municipio</span>
+                                <span style="font-size:0.85rem; font-weight:800; color:@cor; margin-left:8px; white-space:nowrap;">@m.PercentCobertura%</span>
+                            </div>
+                            <div style="width:100%; height:6px; background:rgba(255,255,255,0.08); border-radius:4px; overflow:hidden;">
+                                <div style="width:@(m.PercentCobertura)%; height:100%; background:@cor; border-radius:4px;"></div>
+                            </div>
+                            <div style="font-size:0.7rem; color:#7f8c8d; margin-top:3px;">@m.ComTransporte de @m.TotalServicos serviço(s)</div>
+                        </div>
+                        <button class="btn-estatistica" @onclick="() => AbrirFreguesias(m.Municipio)" title="Ver freguesias">📊</button>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    @if (CoberturaFreguesias != null)
+    {
+        <div class="freguesias-panel">
+            <div class="paragens-header">
+                <span>📊 Freguesias — @MunicipioSelecionadoNome</span>
+                <button class="btn-fechar" @onclick="() => CoberturaFreguesias = null">✕</button>
+            </div>
+            <div style="padding:8px 16px; font-size:0.73rem; color:#7f8c8d;">@CoberturaFreguesias.Count freguesia(s)</div>
+            <div style="overflow-y:auto; flex:1;">
+                @foreach (var f in CoberturaFreguesias)
+                {
+                    <div style="padding:10px 16px; border-bottom:1px solid rgba(255,255,255,0.04); display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer;"
+                         @onclick="() => ZoomParaFreguesia(f.Freguesia)">
+                        <span style="font-size:0.8rem; color:#d5dbdb; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@f.Freguesia</span>
+                        @if (f.TotalServicos == 0)
+                        {
+                            <span style="font-size:0.7rem; font-weight:600; padding:3px 9px; border-radius:20px; background:rgba(127,140,141,0.12); color:#7f8c8d; border:1px solid rgba(127,140,141,0.25); white-space:nowrap;">s/ serviço</span>
+                        }
+                        else
+                        {
+                            var corBadge = f.PercentCobertura >= 70 ? "#2ecc71" : f.PercentCobertura >= 40 ? "#f1c40f" : "#e74c3c";
+                            <span style="font-size:0.73rem; font-weight:700; padding:3px 9px; border-radius:20px; background:@(corBadge)22; color:@corBadge; border:1px solid @(corBadge)55; white-space:nowrap;">@f.PercentCobertura% (@f.TotalServicos)</span>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+
+</div>
+
+@code {
+    private const string GeoServerUrl = "http://localhost:8080/geoserver/wms";
+    private DotNetObjectReference<Home>? _dotNetRef;
+    private int RaioAnalise { get; set; } = 500;
+    private List<AnaliseCobertura>? ResultadoAnalise { get; set; }
+    private List<ParagemProxima>? ParagensProximas { get; set; }
+    private string ServicoSaudeNome { get; set; } = "";
+    private List<CoberturaMunicipio>? CoberturaMunicipios { get; set; }
+    private List<CoberturaFreguesia>? CoberturaFreguesias { get; set; }
+    private string MunicipioSelecionadoNome { get; set; } = "";
+    private bool MostrarCobertura { get; set; } = false;
+    private double _ultimoServicoLat;
+    private double _ultimoServicoLng;
+    private HashSet<string> ServicosAtivos { get; set; } = new() { "hospital" };
+    private HashSet<string> TransportesAtivos { get; set; } = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("initMap", new double[] { 41.7, -8.3 }, 9, _dotNetRef);
+
+            // Camadas WMS (polígonos)
+            await JS.InvokeVoidAsync("addWmsLayer", GeoServerUrl, "saudeminho:municipios_minho", true);
+            await JS.InvokeVoidAsync("addWmsLayer", GeoServerUrl, "saudeminho:freguesias_minho", false);
+
+            // Pontos com clustering — carrega TODAS
+            await LoadClusteredLayer("hospital", true);
+            await LoadClusteredLayer("urgencias", true);
+            await LoadClusteredLayer("centros_saude", true);
+            await LoadClusteredLayer("farmacias", true);
+            await LoadClusteredLayer("paragens_autocarro", true);
+            await LoadClusteredLayer("estacoes_comboio", true);
+
+            // Esconde as inativas
+            await JS.InvokeVoidAsync("toggleLayer", "urgencias", false);
+            await JS.InvokeVoidAsync("toggleLayer", "centros_saude", false);
+            await JS.InvokeVoidAsync("toggleLayer", "farmacias", false);
+            await JS.InvokeVoidAsync("toggleLayer", "paragens_autocarro", false);
+            await JS.InvokeVoidAsync("toggleLayer", "estacoes_comboio", false);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnMapClick(double lat, double lng)
+    {
+        var layersToQuery = new List<string>
+        {
+            "saudeminho:hospital",
+            "saudeminho:urgencias",
+            "saudeminho:centros_saude",
+            "saudeminho:farmacias",
+            "saudeminho:paragens_autocarro",
+            "saudeminho:estacoes_comboio",
+            "saudeminho:freguesias_minho",
+            "saudeminho:municipios_minho"
+        };
+
+        var layersParam = string.Join(",", layersToQuery);
+        double delta = 0.01;
+        var bbox = $"{lng - delta},{lat - delta},{lng + delta},{lat + delta}";
+
+        var url = $"{GeoServerUrl}?service=WMS&version=1.1.1&request=GetFeatureInfo" +
+                  $"&layers={layersParam}&query_layers={layersParam}" +
+                  $"&bbox={bbox}&width=101&height=101&x=50&y=50" +
+                  $"&info_format=application/json&feature_count=5";
+
+        try
+        {
+            using var http = new HttpClient();
+            var response = await http.GetStringAsync(url);
+            var content = ParseFeatureInfo(response);
+            if (!string.IsNullOrEmpty(content))
+                await JS.InvokeVoidAsync("showPopup", lat, lng, content);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Erro GetFeatureInfo: {ex.Message}");
+        }
+    }
+
+    private string ParseFeatureInfo(string json)
+    {
+        try
+        {
+            var doc = System.Text.Json.JsonDocument.Parse(json);
+            var features = doc.RootElement.GetProperty("features");
+            if (features.GetArrayLength() == 0) return string.Empty;
+
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<div style='max-width:250px;font-family:sans-serif'>");
+
+            foreach (var feature in features.EnumerateArray())
+            {
+                var props = feature.GetProperty("properties");
+                var layerId = feature.GetProperty("id").GetString() ?? "";
+                var layerName = layerId.Split('.')[0];
+
+                sb.Append($"<b style='color:#2196F3'>{GetLayerLabel(layerName)}</b><br/>");
+
+                foreach (var prop in props.EnumerateObject())
+                {
+                    if (prop.Name == "geom" || prop.Name == "fid") continue;
+                    if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.Null) continue;
+                    sb.Append($"<b>{prop.Name}:</b> {prop.Value}<br/>");
+                }
+                sb.Append("<hr/>");
+            }
+
+            sb.Append("</div>");
+            return sb.ToString();
+        }
+        catch { return string.Empty; }
+    }
+
+    private string GetLayerLabel(string layerName) => layerName switch
+    {
+        "hospital" => "🏥 Hospital",
+        "urgencias" => "🚨 Urgência",
+        "centros_saude" => "🏪 Centro de Saúde",
+        "farmacias" => "💊 Farmácia",
+        "paragens_autocarro" => "🚌 Paragem",
+        "estacoes_comboio" => "🚆 Estação",
+        "freguesias_minho" => "📍 Freguesia",
+        "municipios_minho" => "🗺️ Município",
+        _ => layerName
+    };
+
+    private async Task LoadClusteredLayer(string layerName, bool visible)
+    {
+        var url = $"http://localhost:8080/geoserver/wfs?service=WFS&version=1.0.0" +
+                  $"&request=GetFeature&typeName=saudeminho:{layerName}" +
+                  $"&outputFormat=application/json";
+        try
+        {
+            using var http = new HttpClient();
+            var geojson = await http.GetStringAsync(url);
+            await JS.InvokeVoidAsync("addGeoJsonClustered", layerName, geojson, visible);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Erro ao carregar {layerName}: {ex.Message}");
+        }
+    }
+
+    private async Task RunAnalise()
+    {
+        if (!MostrarCobertura || ServicosAtivos.Count == 0 || TransportesAtivos.Count == 0)
+        {
+            ResultadoAnalise = null;
+            await JS.InvokeVoidAsync("clearAnalysis");
+            StateHasChanged();
+            return;
+        }
+
+        var connString = "Host=localhost;Port=5432;Database=saudeminho;Username=admin;Password=admin123";
+        await using var conn = new Npgsql.NpgsqlConnection(connString);
+        await conn.OpenAsync();
+
+        var unionServicos = string.Join(" UNION ALL ", ServicosAtivos.Select(s => $"SELECT id, name, geom FROM {s}"));
+        var unionTransportes = string.Join(" UNION ALL ", TransportesAtivos.Select(t => $"SELECT id, geom FROM {t}"));
+
+        var sql = $@"
+        SELECT 
+            s.name,
+            ST_Y(ST_Transform(s.geom, 4326)) as lat,
+            ST_X(ST_Transform(s.geom, 4326)) as lng,
+            COUNT(t.id) as num_paragens,
+            CASE WHEN COUNT(t.id) > 0 THEN true ELSE false END as tem_transporte
+        FROM ({unionServicos}) s
+        LEFT JOIN ({unionTransportes}) t 
+            ON ST_DWithin(
+                ST_Transform(s.geom, 3763),
+                ST_Transform(t.geom, 3763),
+                {RaioAnalise}
+            )
+        GROUP BY s.id, s.name, s.geom
+        ORDER BY s.name";
+
+        await using var cmd = new Npgsql.NpgsqlCommand(sql, conn);
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        var jsResults = new List<object>();
+        ResultadoAnalise = new List<AnaliseCobertura>();
+
+        while (await reader.ReadAsync())
+        {
+            var name = reader.IsDBNull(0) ? "Sem nome" : reader.GetString(0);
+            var lat = reader.GetDouble(1);
+            var lng = reader.GetDouble(2);
+            var numParagens = Convert.ToInt32(reader.GetValue(3));
+            var temTransporte = Convert.ToBoolean(reader.GetValue(4));
+
+            if (lat < 41.0 || lat > 42.5 || lng < -9.0 || lng > -7.0)
+                continue;
+
+            ResultadoAnalise.Add(new AnaliseCobertura
+            {
+                Name = name,
+                NumParagens = numParagens,
+                TemTransporte = temTransporte
+            });
+
+            jsResults.Add(new { lat, lng, name, numParagens, temTransporte });
+        }
+
+        await JS.InvokeVoidAsync("drawAnalysisBuffers", jsResults, RaioAnalise);
+        StateHasChanged();
+    }
+
+    private async Task ClearAnalise()
+    {
+        ResultadoAnalise = null;
+        await JS.InvokeVoidAsync("clearAnalysis");
+        StateHasChanged();
+    }
+
+    // Toggle WMS
+    private async Task ToggleServico(ChangeEventArgs e, string nome)
+    {
+        var ativo = (bool)e.Value!;
+        if (ativo) ServicosAtivos.Add(nome); else ServicosAtivos.Remove(nome);
+        await JS.InvokeVoidAsync("toggleLayer", nome, ativo);
+
+        if (MostrarCobertura)
+            await RunAnalise();
+
+        if (CoberturaMunicipios != null)
+            await RunCoberturaMunicipios();
+
+        if (CoberturaFreguesias != null)
+            await AbrirFreguesias(MunicipioSelecionadoNome);
+    }
+
+    private async Task ToggleTransporte(ChangeEventArgs e, string nome)
+    {
+        var ativo = (bool)e.Value!;
+        if (ativo) TransportesAtivos.Add(nome); else TransportesAtivos.Remove(nome);
+        await JS.InvokeVoidAsync("toggleLayer", nome, ativo);
+
+        if (MostrarCobertura)
+            await RunAnalise();
+
+        if (CoberturaMunicipios != null)
+            await RunCoberturaMunicipios();
+
+        if (CoberturaFreguesias != null)
+            await AbrirFreguesias(MunicipioSelecionadoNome);
+    }
+    private Task ToggleHospitaisServico(ChangeEventArgs e) => ToggleServico(e, "hospital");
+    private Task ToggleUrgenciasServico(ChangeEventArgs e) => ToggleServico(e, "urgencias");
+    private Task ToggleCentrosSaudeServico(ChangeEventArgs e) => ToggleServico(e, "centros_saude");
+    private Task ToggleFarmaciasServico(ChangeEventArgs e) => ToggleServico(e, "farmacias");
+    private Task ToggleParagensTransporte(ChangeEventArgs e) => ToggleTransporte(e, "paragens_autocarro");
+    private Task ToggleEstacoesTransporte(ChangeEventArgs e) => ToggleTransporte(e, "estacoes_comboio");
+
+
+
+    private async Task ToggleFreguesias(ChangeEventArgs e) =>
+    await JS.InvokeVoidAsync("toggleLayer", "saudeminho:freguesias_minho", (bool)e.Value!);
+
+    private async Task ToggleMunicipios(ChangeEventArgs e) =>
+        await JS.InvokeVoidAsync("toggleLayer", "saudeminho:municipios_minho", (bool)e.Value!);
+
+    private async Task OnToggleCobertura()
+    {
+        if (MostrarCobertura)
+            await RunAnalise();
+        else
+            await ClearAnalise();
+    }
+
+    [JSInvokable]
+    public async Task OnServicoSaudeClick(double lat, double lng, string nome)
+    {
+        ServicoSaudeNome = nome;
+        _ultimoServicoLat = lat;
+        _ultimoServicoLng = lng;
+        ParagensProximas = await GeoSvc.GetParagensProximasAsync(lat, lng, RaioAnalise);
+        StateHasChanged();
+    }
+
+    private void FecharParagensPanel()
+    {
+        ParagensProximas = null;
+        StateHasChanged();
+    }
+
+    private async Task HighlightParagem(ParagemProxima p)
+    {
+        await JS.InvokeVoidAsync("highlightParagem", p.Lat, p.Lng, p.Name);
+    }
+
+    private async Task RunCoberturaMunicipios()
+    {
+        if (ServicosAtivos.Count == 0 || TransportesAtivos.Count == 0)
+        {
+            CoberturaMunicipios = null;
+            return;
+        }
+
+        CoberturaMunicipios = await GeoSvc.GetCoberturaPorMunicipioAsync(
+            ServicosAtivos.ToList(), TransportesAtivos.ToList(), RaioAnalise);
+        StateHasChanged();
+    }
+    private async Task AbrirFreguesias(string municipio)
+    {
+        if (ServicosAtivos.Count == 0 || TransportesAtivos.Count == 0)
+        {
+            return;
+        }
+
+        MunicipioSelecionadoNome = municipio;
+        CoberturaFreguesias = await GeoSvc.GetCoberturaPorFreguesiaAsync(
+            ServicosAtivos.ToList(), TransportesAtivos.ToList(), RaioAnalise, municipio);
+        StateHasChanged();
+    }
+    private async Task ZoomParaFreguesia(string nomeFreguesia)
+    {
+        var bbox = await GeoSvc.GetBoundingBoxFreguesiaAsync(nomeFreguesia, MunicipioSelecionadoNome);
+        if (bbox != null)
+        {
+            await JS.InvokeVoidAsync("zoomToBounds", bbox[0], bbox[1], bbox[2], bbox[3]);
+        }
+
+        CoberturaFreguesias = null;
+        CoberturaMunicipios = null;
+        StateHasChanged();
+    }
+    private async Task OnRaioChanged()
+    {
+        if (MostrarCobertura)
+            await RunAnalise();
+
+        if (ParagensProximas != null)
+        {
+            ParagensProximas = await GeoSvc.GetParagensProximasAsync(_ultimoServicoLat, _ultimoServicoLng, RaioAnalise);
+            StateHasChanged();
+        }
+
+        if (CoberturaMunicipios != null)
+            await RunCoberturaMunicipios();
+
+        if (CoberturaFreguesias != null)
+            await AbrirFreguesias(MunicipioSelecionadoNome);
+    }
+    public void Dispose()
+    {
+        _dotNetRef?.Dispose();
+    }
+}

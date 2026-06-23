@@ -1,0 +1,16 @@
+wwwroot\icons\centro_saude.png
+wwwroot\icons\comboio.png
+wwwroot\icons\farmacia.png
+wwwroot\icons\hospital.png
+wwwroot\icons\paragem.png
+wwwroot\icons\urgencia.png
+wwwroot\js\map.js
+wwwroot\css\app.css
+Components\Layout\ReconnectModal.razor.js
+C:\Users\claud\.nuget\packages\microsoft.aspnetcore.app.internal.assets\10.0.9\build\..\_framework\blazor.web.js
+C:\Users\claud\.nuget\packages\microsoft.aspnetcore.app.internal.assets\10.0.9\build\..\_framework\blazor.server.js
+C:\Users\claud\Desktop\Mestrado\Semestre 2\Programação Geográfica e Visualização\Informação Geográfica\Projecto\SaudeMinho\SaudeMinho\wwwroot\js\map.js
+C:\Users\claud\Desktop\Mestrado\Semestre 2\Programação Geográfica e Visualização\Informação Geográfica\Projecto\SaudeMinho\SaudeMinho\Components\Layout\ReconnectModal.razor.js
+C:\Users\claud\.nuget\packages\microsoft.aspnetcore.app.internal.assets\10.0.9\_framework\blazor.web.js
+C:\Users\claud\.nuget\packages\microsoft.aspnetcore.app.internal.assets\10.0.9\_framework\blazor.server.js
+C:\Users\claud\Desktop\Mestrado\Semestre 2\Programação Geográfica e Visualização\Informação Geográfica\Projecto\SaudeMinho\SaudeMinho\wwwroot\css\app.css
